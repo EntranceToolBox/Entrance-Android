@@ -16,7 +16,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 To generate a local Gradle Wrapper, run `gradle wrapper --gradle-version 9.9.3`.
 
-Gradle compiles the pinned `vendor/nodejs-mobile` submodule in a build directory and puts the headers and ARM64 library under `build/nodeMobile/runtime/`. It applies a V8 UTF-16 compatibility patch to the build copy for NDK r30. Set `NODE_MOBILE_JOBS` to adjust the number of parallel compilation jobs. You can build the runtime by itself with `gradle :app:prepareNodeRuntime`. [Node.js Mobile source](https://github.com/nodejs-mobile/nodejs-mobile)
+Gradle compiles the pinned `nodejs-mobile` submodule in a build directory and puts the headers and ARM64 library under `build/nodeMobile/runtime/`. It applies a V8 UTF-16 compatibility patch to the build copy for NDK r30. Set `NODE_MOBILE_JOBS` to adjust the number of parallel compilation jobs. You can build the runtime by itself with `gradle :app:prepareNodeRuntime`. [Node.js Mobile source](https://github.com/nodejs-mobile/nodejs-mobile)
 
 Set `ENTRANCE_REPO` if the checkout lives elsewhere. The build stages source and vendored assets from Entrance `main` at `e388288d129861e8b3abef4a83612cb7d716753d`. The staged bundle records each selected file and installs the locked production Node.js dependencies.
 

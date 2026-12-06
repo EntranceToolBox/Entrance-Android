@@ -7,7 +7,7 @@ if [[ $# -ne 3 ]]; then
 fi
 
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-source_dir="$project_dir/vendor/nodejs-mobile"
+source_dir="$project_dir/nodejs-mobile"
 ndk_dir="$(cd -- "$1" && pwd)"
 mkdir -p "$2"
 output_dir="$(cd -- "$2" && pwd)"

@@ -10,7 +10,7 @@ val nodeRuntime = rootProject.layout.buildDirectory.dir("nodeMobile/runtime")
 val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
 val nodeRevision = providers.exec {
     workingDir(rootProject.projectDir)
-    commandLine("git", "submodule", "status", "--", "vendor/nodejs-mobile")
+    commandLine("git", "submodule", "status", "--", "nodejs-mobile")
 }.standardOutput.asText
 val nodeBuildScript = rootProject.layout.projectDirectory.file("scripts/build-node-runtime.sh")
 val prepareNodeRuntime = tasks.register<Exec>("prepareNodeRuntime") {
@@ -47,7 +47,7 @@ val stageEntrance = tasks.register<Exec>("stageEntrance") {
 val packageEntrance = tasks.register<Zip>("packageEntrance") {
     dependsOn(stageEntrance)
     from(stagedNode)
-    from(rootProject.layout.projectDirectory.file("vendor/nodejs-mobile/LICENSE")) {
+    from(rootProject.layout.projectDirectory.file("nodejs-mobile/LICENSE")) {
         rename { "NODE-LICENSE" }
     }
     destinationDirectory.set(generatedAssets)

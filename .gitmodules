@@ -1,4 +1,4 @@
-[submodule "vendor/nodejs-mobile"]
-	path = vendor/nodejs-mobile
+[submodule "nodejs-mobile"]
+	path = nodejs-mobile
 	url = https://github.com/nodejs-mobile/nodejs-mobile
 	shallow = true
