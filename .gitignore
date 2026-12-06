@@ -1,0 +1,14 @@
+AGENTS.md
+/.idea/
+/.gradle/
+/local.properties
+/toolchain/
+/gradle/wrapper/
+/gradlew
+/gradlew.bat
+build/
+.cxx/
+node_modules/
+*.apk
+*.aab
+*.so
