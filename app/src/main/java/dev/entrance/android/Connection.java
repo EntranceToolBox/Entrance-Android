@@ -23,6 +23,7 @@ final class Connection {
     }
 
     final Mode mode;
+    String remark = "";
     String host = "";
     String port;
     String username = "";
@@ -38,6 +39,40 @@ final class Connection {
 
     String summary() {
         return host + ":" + port;
+    }
+
+    String homeAddress() {
+        String[] octets = host.split("\\.", -1);
+        if (octets.length == 4) {
+            for (String octet : octets) {
+                if (!octet.matches("[0-9]{1,3}") || Integer.parseInt(octet) > 255) return host;
+            }
+            return octets[0] + "." + octets[1] + ".***.***";
+        }
+        return host;
+    }
+
+    boolean sameServer(Connection other) {
+        return mode == other.mode && host.equalsIgnoreCase(other.host)
+                && port.equals(other.port) && username.equals(other.username);
+    }
+
+    JSONObject savedProfile() throws JSONException {
+        JSONObject profile = payload().put("mode", mode.name()).put("remark", remark);
+        profile.remove("hostFingerprint");
+        return profile;
+    }
+
+    static Connection fromSavedProfile(JSONObject profile) throws JSONException {
+        Connection connection = new Connection(Mode.valueOf(profile.getString("mode")));
+        connection.remark = profile.getString("remark");
+        connection.host = profile.getString("host");
+        connection.port = Integer.toString(profile.getInt("port"));
+        connection.username = profile.getString("username");
+        connection.password = profile.getString("password");
+        connection.privateKey = profile.getString("privateKey");
+        connection.passphrase = profile.getString("passphrase");
+        return connection;
     }
 
     boolean hasKey() {

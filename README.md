@@ -2,6 +2,8 @@
 
 Android client for SSH terminals, SFTP file transfers, and VNC desktops. The native Android screens use Material You colors from the system wallpaper on Android 12 and later. SSH and VNC render in the system WebView. The connection form accepts a password, a pasted private key, or an imported key file such as `id_rsa`.
 
+Use **Save server** in a connection form to add a server and an optional remark. Tap a saved server on the home screen to connect using its saved protocol. Profiles and credentials are encrypted with AES-GCM using a key managed by Android Keystore.
+
 ## Build an ARM64 APK
 
 Use OpenJDK 21 or Android Studio's bundled JDK 21, Gradle 9.9.3, host Node.js with npm, and Git. For the Node.js Mobile build, also install Python 3.11, GNU Make, a host C/C++ compiler, `patch`, and `rsync`. Set `JAVA_HOME` to the JDK when building from a terminal. Install Android SDK Platform 36.1, Build Tools 37.0.0, NDK 30.0.16248370, and CMake 3.22.1 with Android Studio's SDK Manager. The minimum device version is Android 8.0.

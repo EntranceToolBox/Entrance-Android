@@ -30,6 +30,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -42,6 +43,9 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -80,6 +84,11 @@ public final class MainActivity extends Activity {
     private int revision;
     private boolean startupFailed;
     private LocalClient client;
+    private SavedServerStore serverStore;
+    private List<Connection> savedServers = Collections.emptyList();
+    private boolean loadingServers = true;
+    private boolean savedServersUnavailable;
+    private boolean savedSession;
     private Palette palette;
     private LinearLayout root;
     private LinearLayout sessionBar;
@@ -89,12 +98,14 @@ public final class MainActivity extends Activity {
     private SftpScreen sftp;
     private AlertDialog hostKeyDialog;
     private EditText hostField;
+    private EditText remarkField;
     private EditText portField;
     private EditText userField;
     private EditText passwordField;
     private EditText privateKeyField;
     private EditText passphraseField;
     private Button connectButton;
+    private Button saveButton;
     private String downloadPath;
 
     @SuppressWarnings("deprecation")
@@ -103,7 +114,9 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         palette = new Palette(this);
+        serverStore = new SavedServerStore(this);
         showHome();
+        updateSavedServers(serverStore::load, null);
         startServiceBinding();
     }
 
@@ -137,6 +150,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         closeWebView();
         if (connection != null) connection.clearSecrets();
+        for (Connection server : savedServers) server.clearSecrets();
         if (bound) unbindService(nodeBinding);
         operations.shutdownNow();
         super.onDestroy();
@@ -228,12 +242,23 @@ public final class MainActivity extends Activity {
         closeWebView();
         if (connection != null) connection.clearSecrets();
         connection = null;
+        savedSession = false;
         sftp = null;
         clearFormReferences();
         setSensitiveScreen(false);
         LinearLayout body = beginScrollPage();
-        title(body, "Entrance", 42);
-        subtitle(body, "Remote connections");
+        LinearLayout brand = row(0);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.entrance_logo);
+        logo.setBackground(rounded(getColor(R.color.launcher_background), 16));
+        LinearLayout.LayoutParams logoSize = new LinearLayout.LayoutParams(dp(60), dp(60));
+        logoSize.setMarginEnd(dp(12));
+        brand.addView(logo, logoSize);
+        TextView name = label("Entrance", 37, palette.text);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        brand.addView(name);
+        body.addView(brand);
         if (startupFailed) {
             subtitle(body, "The local runtime could not start.");
             body.addView(button("Retry", true, () -> {
@@ -244,35 +269,105 @@ public final class MainActivity extends Activity {
             subtitle(body, "Starting local runtime…");
         }
 
-        for (Connection.Mode mode : Connection.Mode.values()) {
-            LinearLayout card = row(12);
-            card.setMinimumHeight(dp(80));
-            card.setPadding(dp(14), dp(12), dp(16), dp(12));
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(ripple(palette.surface, 22));
-            card.setFocusable(true);
+        title(body, "Saved servers", 22);
+        if (loadingServers) {
+            subtitle(body, "Loading saved servers…");
+        } else if (savedServersUnavailable) {
+            subtitle(body, "Could not open saved servers.");
+            body.addView(button("Retry saved servers", false,
+                    () -> updateSavedServers(serverStore::load, null)));
+        } else if (savedServers.isEmpty()) {
+            subtitle(body, "No saved servers");
+        }
+        for (Connection server : savedServers) {
+            String address = server.homeAddress();
+            String heading = server.remark.isEmpty() ? address : server.remark;
+            String detail = server.remark.isEmpty() ? "" : address;
+            LinearLayout card = connectionCard(server.mode, heading, detail, () -> openSaved(server));
             card.setEnabled(client != null);
             card.setAlpha(client == null ? 0.55f : 1f);
-            card.setContentDescription(mode.title + ", " + mode.subtitle);
-            card.setOnClickListener(view -> {
+            addSpaced(body, card, 11);
+        }
+
+        title(body, "New connection", 22);
+        for (Connection.Mode mode : Connection.Mode.values()) {
+            LinearLayout card = connectionCard(mode, mode.title, mode.subtitle, () -> {
                 revision++;
                 connection = new Connection(mode);
                 renderForm();
             });
-            TextView icon = label(mode.glyph, 24, palette.onSecondary);
-            icon.setGravity(Gravity.CENTER);
-            icon.setBackground(rounded(palette.secondary, 16));
-            card.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
-            LinearLayout details = column();
-            details.addView(label(mode.title, 19, palette.text));
-            details.addView(label(mode.subtitle, 13, palette.subdued));
-            LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, -2, 1);
-            fill.setMarginStart(dp(14));
-            card.addView(details, fill);
-            TextView arrow = label("›", 28, palette.subdued);
-            card.addView(arrow);
             addSpaced(body, card, 11);
         }
+    }
+
+    private LinearLayout connectionCard(Connection.Mode mode, String heading, String detail,
+                                        Runnable action) {
+        LinearLayout card = row(12);
+        card.setMinimumHeight(dp(76));
+        card.setPadding(dp(14), dp(12), dp(16), dp(12));
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(ripple(palette.surface, 22));
+        card.setFocusable(true);
+        String description = heading.equals(mode.title) ? heading : mode.title + ", " + heading;
+        card.setContentDescription(detail.isEmpty() ? description : description + ", " + detail);
+        card.setOnClickListener(view -> action.run());
+        TextView icon = label(mode.glyph, 24, palette.onSecondary);
+        icon.setGravity(Gravity.CENTER);
+        icon.setBackground(rounded(palette.secondary, 16));
+        card.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
+        LinearLayout details = column();
+        TextView name = label(heading, 19, palette.text);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        details.addView(name);
+        if (!detail.isEmpty()) details.addView(label(detail, 13, palette.subdued));
+        LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(0, -2, 1);
+        fill.setMarginStart(dp(14));
+        card.addView(details, fill);
+        card.addView(label("›", 28, palette.subdued));
+        return card;
+    }
+
+    private void openSaved(Connection server) {
+        if (client == null) return;
+        try {
+            connection = Connection.fromSavedProfile(server.savedProfile());
+            savedSession = true;
+            startConnection();
+        } catch (JSONException error) {
+            notice("Could not open the saved server");
+        }
+    }
+
+    private void updateSavedServers(Task<List<Connection>> task, Connection savedForm) {
+        operations.execute(() -> {
+            try {
+                List<Connection> servers = task.run();
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    for (Connection server : savedServers) server.clearSecrets();
+                    savedServers = servers;
+                    loadingServers = false;
+                    savedServersUnavailable = false;
+                    if (connection == null) showHome();
+                    else if (connection == savedForm && saveButton != null) {
+                        showHome();
+                        notice("Server saved");
+                    }
+                });
+            } catch (IOException | JSONException | RuntimeException error) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    loadingServers = false;
+                    if (savedForm == null) {
+                        savedServersUnavailable = true;
+                        if (connection == null) showHome();
+                    } else {
+                        if (connection == savedForm && saveButton != null) saveButton.setEnabled(true);
+                        notice("Could not save the server");
+                    }
+                });
+            }
+        });
     }
 
     private void renderForm() {
@@ -286,6 +381,8 @@ public final class MainActivity extends Activity {
 
         hostField = field(body, "Host", connection.host, InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_URI);
+        remarkField = field(body, "Remark (optional)", connection.remark, InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         portField = field(body, "Port", connection.port, InputType.TYPE_CLASS_NUMBER);
         userField = field(body, connection.mode == Connection.Mode.VNC
                 ? "Username (optional)" : "Username", connection.username, InputType.TYPE_CLASS_TEXT
@@ -309,11 +406,14 @@ public final class MainActivity extends Activity {
         connectButton = button("Connect", true, this::connect);
         connectButton.setEnabled(client != null);
         addSpaced(body, connectButton, 22);
+        saveButton = button("Save server", false, this::saveServer);
+        addSpaced(body, saveButton, 8);
     }
 
     private void readForm() {
         if (hostField == null || connection == null) return;
         connection.host = value(hostField).trim();
+        connection.remark = value(remarkField).trim();
         connection.port = value(portField).trim();
         connection.username = value(userField).trim();
         connection.password = value(passwordField);
@@ -323,46 +423,64 @@ public final class MainActivity extends Activity {
 
     private void clearFormReferences() {
         hostField = null;
+        remarkField = null;
         portField = null;
         userField = null;
         passwordField = null;
         privateKeyField = null;
         passphraseField = null;
         connectButton = null;
+        saveButton = null;
     }
 
     private void connect() {
-        if (client == null || connection == null) return;
-        readForm();
+        if (client == null || !validateForm()) return;
         connection.hostFingerprint = "";
-        if (connection.host.isEmpty()) {
-            hostField.setError("Enter a host");
-            hostField.requestFocus();
-            return;
-        }
-        if (!validPort(connection.port)) {
-            portField.setError("Enter a port from 1 to 65535");
-            portField.requestFocus();
-            return;
-        }
-        if (connection.mode != Connection.Mode.VNC && connection.username.isEmpty()) {
-            userField.setError("Enter a username");
-            userField.requestFocus();
-            return;
-        }
-        if (connection.mode != Connection.Mode.VNC && connection.password.isEmpty()
-                && !connection.hasKey()) {
-            passwordField.setError("Enter a password or import a private key");
-            return;
-        }
-        if (connection.privateKey.length() > MAX_KEY_BYTES) {
-            privateKeyField.setError("Private key is too large");
-            return;
-        }
         View focused = getCurrentFocus();
         if (focused != null) getSystemService(InputMethodManager.class)
                 .hideSoftInputFromWindow(focused.getWindowToken(), 0);
         startConnection();
+    }
+
+    private void saveServer() {
+        if (!validateForm()) return;
+        try {
+            JSONObject profile = connection.savedProfile();
+            saveButton.setEnabled(false);
+            updateSavedServers(() -> serverStore.save(profile), connection);
+        } catch (JSONException error) {
+            notice("Could not save the server");
+        }
+    }
+
+    private boolean validateForm() {
+        if (connection == null || hostField == null) return false;
+        readForm();
+        if (connection.host.isEmpty()) {
+            hostField.setError("Enter a host");
+            hostField.requestFocus();
+            return false;
+        }
+        if (!validPort(connection.port)) {
+            portField.setError("Enter a port from 1 to 65535");
+            portField.requestFocus();
+            return false;
+        }
+        if (connection.mode != Connection.Mode.VNC && connection.username.isEmpty()) {
+            userField.setError("Enter a username");
+            userField.requestFocus();
+            return false;
+        }
+        if (connection.mode != Connection.Mode.VNC && connection.password.isEmpty()
+                && !connection.hasKey()) {
+            passwordField.setError("Enter a password or import a private key");
+            return false;
+        }
+        if (connection.privateKey.getBytes(StandardCharsets.UTF_8).length > MAX_KEY_BYTES) {
+            privateKeyField.setError("Private key is too large");
+            return false;
+        }
+        return true;
     }
 
     private void startConnection() {
@@ -497,7 +615,7 @@ public final class MainActivity extends Activity {
             sftp.disconnect();
             sftp = null;
         }
-        if (connection == null) {
+        if (connection == null || savedSession) {
             showHome();
         } else {
             connection.clearSecrets();
