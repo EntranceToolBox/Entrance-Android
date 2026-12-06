@@ -1,9 +1,3 @@
-import java.net.URI
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.security.DigestInputStream
-import java.security.MessageDigest
-
 plugins {
     id("com.android.application")
 }
@@ -11,52 +5,28 @@ plugins {
 val entranceRepo = providers.environmentVariable("ENTRANCE_REPO").orElse(
     rootProject.layout.projectDirectory.dir("../Entrance").asFile.absolutePath
 )
-val nodeVersion = "24.22.0-0"
-val nodeArchiveName = "nodejs-mobile-android-$nodeVersion.zip"
-val nodeArchiveUrl = "https://github.com/fogtape/nodejs-mobile/releases/download/v$nodeVersion/$nodeArchiveName"
-val nodeArchiveSha256 = "9b068f4ad4c755f26c04b31883c536f037a4831e6575847a699cdf5fa72dde25"
-val nodeArchive = rootProject.layout.buildDirectory.file("nodeMobile/$nodeArchiveName")
-val downloadedRuntime = rootProject.layout.buildDirectory.dir("nodeMobile/libnode-$nodeVersion")
-val localRuntime = rootProject.layout.projectDirectory.dir("toolchain/libnode").asFile
-val runtimeOverride = providers.environmentVariable("ANDROID_NODE_RUNTIME").orNull?.let { file(it) }
-    ?: localRuntime.takeIf {
-        it.resolve("bin/arm64-v8a/libnode.so").isFile && it.resolve("include/node/node.h").isFile
-    }
-val nodeRelease = runtimeOverride ?: downloadedRuntime.get().asFile
-val nodeLibrary = nodeRelease.resolve("bin/arm64-v8a/libnode.so")
-val nodeHeader = nodeRelease.resolve("include/node/node.h")
+val minimumAndroidApi = 26
+val nodeRuntime = rootProject.layout.buildDirectory.dir("nodeMobile/runtime")
+val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
+val nodeRevision = providers.exec {
+    workingDir(rootProject.projectDir)
+    commandLine("git", "submodule", "status", "--", "vendor/nodejs-mobile")
+}.standardOutput.asText
+val nodeBuildScript = rootProject.layout.projectDirectory.file("scripts/build-node-runtime.sh")
+val prepareNodeRuntime = tasks.register<Exec>("prepareNodeRuntime") {
+    inputs.file(nodeBuildScript)
+    inputs.file(rootProject.layout.projectDirectory.file("scripts/patches/v8-char16-t.patch"))
+    inputs.property("nodeRevision", nodeRevision)
+    inputs.property("apiLevel", minimumAndroidApi)
+    inputs.file(ndkDirectory.map { it.file("source.properties") })
+    outputs.dir(nodeRuntime)
 
-val downloadNodeRuntime = tasks.register("downloadNodeRuntime") {
-    inputs.property("url", nodeArchiveUrl)
-    inputs.property("sha256", nodeArchiveSha256)
-    outputs.file(nodeArchive)
-
-    doLast {
-        val archive = nodeArchive.get().asFile
-        val candidate = temporaryDir.resolve(nodeArchiveName)
-        val connection = URI.create(nodeArchiveUrl).toURL().openConnection().apply {
-            connectTimeout = 30_000
-            readTimeout = 60_000
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        connection.getInputStream().use { input ->
-            candidate.outputStream().use { output ->
-                DigestInputStream(input, digest).copyTo(output)
-            }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        check(actual == nodeArchiveSha256) { "SHA-256 mismatch for $nodeArchiveName: $actual" }
-        archive.parentFile.mkdirs()
-        Files.move(candidate.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    doFirst {
+        commandLine(
+            "bash", nodeBuildScript.asFile.absolutePath, ndkDirectory.get().asFile.absolutePath,
+            nodeRuntime.get().asFile.absolutePath, minimumAndroidApi.toString()
+        )
     }
-}
-
-val prepareNodeRuntime = tasks.register<Sync>("prepareNodeRuntime") {
-    dependsOn(downloadNodeRuntime)
-    from(nodeArchive.map { zipTree(it.asFile) }) {
-        include("bin/arm64-v8a/libnode.so", "include/node/**")
-    }
-    into(downloadedRuntime)
 }
 
 val stagedNode = layout.buildDirectory.dir("stagedEntrance")
@@ -77,6 +47,9 @@ val stageEntrance = tasks.register<Exec>("stageEntrance") {
 val packageEntrance = tasks.register<Zip>("packageEntrance") {
     dependsOn(stageEntrance)
     from(stagedNode)
+    from(rootProject.layout.projectDirectory.file("vendor/nodejs-mobile/LICENSE")) {
+        rename { "NODE-LICENSE" }
+    }
     destinationDirectory.set(generatedAssets)
     archiveFileName.set("node.zip")
     isPreserveFileTimestamps = false
@@ -95,7 +68,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.entrance.android"
-        minSdk = 26
+        minSdk = minimumAndroidApi
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
@@ -105,7 +78,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                arguments += "-DNODE_RUNTIME_DIR=${nodeRelease.absolutePath}"
+                arguments += "-DNODE_RUNTIME_DIR=${nodeRuntime.get().asFile.absolutePath}"
                 arguments += "-DANDROID_STL=c++_shared"
             }
         }
@@ -132,17 +105,6 @@ androidComponents {
     }
 }
 
-val verifyNodeRuntime = tasks.register("verifyNodeRuntime") {
-    if (runtimeOverride == null) dependsOn(prepareNodeRuntime)
-
-    doLast {
-        check(nodeLibrary.isFile && nodeHeader.isFile) {
-            "The Node.js Mobile Android SDK at $nodeRelease must contain " +
-                "include/node/node.h and bin/arm64-v8a/libnode.so."
-        }
-    }
-}
-
 tasks.configureEach {
-    if (name.startsWith("configureCMake")) dependsOn(verifyNodeRuntime)
+    if (name.startsWith("configureCMake")) dependsOn(prepareNodeRuntime)
 }

@@ -12,6 +12,5 @@ set_target_properties(node PROPERTIES
 )
 
 add_library(entrance_node SHARED node_bridge.cpp)
-# Node.js 24's V8 headers require C++20.
-target_compile_features(entrance_node PRIVATE cxx_std_20)
+target_compile_features(entrance_node PRIVATE cxx_std_17)
 target_link_libraries(entrance_node PRIVATE node)
