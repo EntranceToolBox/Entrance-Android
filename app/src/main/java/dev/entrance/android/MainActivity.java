@@ -2,9 +2,11 @@ package dev.entrance.android;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -30,6 +32,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -48,12 +51,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public final class MainActivity extends Activity {
     private static final int IMPORT_KEY = 10;
     private static final int UPLOAD_FILE = 11;
     private static final int DOWNLOAD_FILE = 12;
     private static final int MAX_KEY_BYTES = 65_536;
+    private static final String NODE_SOURCE_URL = "https://github.com/nodejs-mobile/nodejs-mobile";
     private final ExecutorService operations = Executors.newSingleThreadExecutor();
     private final Messenger replies = new Messenger(new Handler(
             Looper.getMainLooper(), this::handleNodeReply));
@@ -257,7 +263,16 @@ public final class MainActivity extends Activity {
         brand.addView(logo, logoSize);
         TextView name = label("Entrance", 37, palette.text);
         name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        brand.addView(name);
+        brand.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton about = new ImageButton(this);
+        about.setImageResource(android.R.drawable.ic_menu_info_details);
+        about.setImageTintList(ColorStateList.valueOf(palette.text));
+        about.setBackground(ripple(palette.background, 24));
+        about.setPadding(dp(12), dp(12), dp(12), dp(12));
+        about.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        about.setContentDescription(getString(R.string.about));
+        about.setOnClickListener(view -> showAbout());
+        brand.addView(about, new LinearLayout.LayoutParams(dp(48), dp(48)));
         body.addView(brand);
         if (startupFailed) {
             subtitle(body, "The local runtime could not start.");
@@ -298,6 +313,71 @@ public final class MainActivity extends Activity {
             });
             addSpaced(body, card, 11);
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void showAbout() {
+        LinearLayout content = column();
+        content.setPadding(dp(24), 0, dp(24), dp(8));
+        title(content, getString(R.string.app_name), 25);
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (version != null) subtitle(content, getString(R.string.about_version, version));
+        } catch (PackageManager.NameNotFoundException ignored) {
+            subtitle(content, getString(R.string.about_version_unavailable));
+        }
+        title(content, getString(R.string.about_open_source), 20);
+        subtitle(content, getString(R.string.about_node_notice));
+        addSpaced(content, button(getString(R.string.about_node_source), false, () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(NODE_SOURCE_URL)));
+            } catch (ActivityNotFoundException error) {
+                notice(getString(R.string.about_no_browser));
+            }
+        }), 12);
+        addSpaced(content, button(getString(R.string.about_node_license), false,
+                this::showNodeLicense), 8);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        new AlertDialog.Builder(this).setTitle(R.string.about).setView(scroll)
+                .setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    private void showNodeLicense() {
+        TextView license = label(getString(R.string.about_loading_license), 14, palette.text);
+        license.setPadding(dp(24), dp(12), dp(24), dp(12));
+        license.setTypeface(Typeface.MONOSPACE);
+        license.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(license);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.about_node_license)
+                .setView(scroll).setPositiveButton(android.R.string.ok, null).show();
+
+        operations.execute(() -> {
+            String text;
+            try {
+                text = readNodeLicense();
+            } catch (IOException error) {
+                text = getString(R.string.about_license_unavailable);
+            }
+            String result = text;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && dialog.isShowing()) license.setText(result);
+            });
+        });
+    }
+
+    private String readNodeLicense() throws IOException {
+        try (ZipInputStream entries = new ZipInputStream(getAssets().open("node.zip"))) {
+            ZipEntry entry;
+            while ((entry = entries.getNextEntry()) != null) {
+                if ("NODE-LICENSE".equals(entry.getName())) {
+                    return LocalClient.readText(entries, 1024 * 1024);
+                }
+            }
+        }
+        throw new IOException("Node.js Mobile license is missing");
     }
 
     private LinearLayout connectionCard(Connection.Mode mode, String heading, String detail,
